@@ -13,7 +13,8 @@ import (
 type EmailAPI interface {
 	GetAuthURL(provider string) (*string, error)
 	GetToken(ctx context.Context, provider string, code string) (*domain.EmailToken, error)
-	ReadEmail(accounts []domain.Account) *domain.ReadEmailResponse
+	// ReadEmail enqueues one job per connection and sender; a window makes it the read of a review (000057)
+	ReadEmail(accounts []domain.Account, window *domain.ReadWindow) *domain.ReadEmailResponse
 }
 
 type EmailRepository interface {
@@ -37,4 +38,6 @@ type EmailService interface {
 	DeleteEmail(ctx context.Context, userID string, id uint64) error
 	SaveEmailError(ctx context.Context, emailID uint64, errorMsg string) error
 	ReadEmail(ctx context.Context, userID string, accountIDs []uint64) (*domain.ReadEmailResponse, error)
+	// ReadEmailWindow is ReadEmail for a review: same accounts and groups, a range in UTC (000057)
+	ReadEmailWindow(ctx context.Context, userID string, accountIDs []uint64, window *domain.ReadWindow) (*domain.ReadEmailResponse, error)
 }

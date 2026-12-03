@@ -50,6 +50,11 @@ var errorStatusMap = map[error]int{
 	domain.ErrEmailRateLimitExceeded:   http.StatusTooManyRequests,
 	domain.ErrEmailAccessDenied:        http.StatusForbidden,
 	domain.ErrEmailInvalidRequest:      http.StatusBadRequest,
+	domain.ErrEmailReviewRange:         http.StatusBadRequest,
+	domain.ErrEmailReviewConsent:       http.StatusBadRequest,
+	domain.ErrEmailReviewClosed:        http.StatusConflict,
+	domain.ErrEmailReviewItem:          http.StatusBadRequest,
+	domain.ErrEmailReviewNothingRead:   http.StatusUnprocessableEntity,
 	domain.ErrAccountsNotFound:         http.StatusNoContent,
 
 	// Analysis Errors

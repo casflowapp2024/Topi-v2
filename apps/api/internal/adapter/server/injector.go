@@ -56,6 +56,7 @@ type Handlers struct {
 	Reading                *http.ReadingHandler
 	Feedback               *http.FeedbackHandler
 	Reactivation           *http.ReactivationHandler
+	EmailReview            *http.EmailReviewHandler
 	Launch                 *http.LaunchHandler
 	BankCatalog            *http.BankCatalogHandler
 	Initialization         *http.InitDevHandler
@@ -283,26 +284,28 @@ func NewInjector(settings *config.Configuration) *Injector {
 
 	return &Injector{
 		Handlers: &Handlers{
-			Health:                 healthHandler,
-			User:                   userHandler,
-			UserExtra:              userExtraHandler,
-			Category:               categoryHandler,
-			Bank:                   bankHandler,
-			Account:                accountHandler,
-			AccountType:            accountTypeHandler,
-			Transaction:            transactionHandler,
-			Analysis:               analysisHandler,
-			Fx:                     fxHandler,
-			Valuation:              valuationHandler,
-			CurrencyChange:         currencyChangeHandler,
-			CreditCard:             creditCardHandler,
-			Email:                  emailHandler,
-			Mail:                   mailHandler,
-			Admin:                  adminHandler,
-			Billing:                billingHandler,
-			Reading:                readingHandler,
-			Feedback:               feedbackHandler,
-			Reactivation:           reactivationHandler,
+			Health:         healthHandler,
+			User:           userHandler,
+			UserExtra:      userExtraHandler,
+			Category:       categoryHandler,
+			Bank:           bankHandler,
+			Account:        accountHandler,
+			AccountType:    accountTypeHandler,
+			Transaction:    transactionHandler,
+			Analysis:       analysisHandler,
+			Fx:             fxHandler,
+			Valuation:      valuationHandler,
+			CurrencyChange: currencyChangeHandler,
+			CreditCard:     creditCardHandler,
+			Email:          emailHandler,
+			Mail:           mailHandler,
+			Admin:          adminHandler,
+			Billing:        billingHandler,
+			Reading:        readingHandler,
+			Feedback:       feedbackHandler,
+			Reactivation:   reactivationHandler,
+			EmailReview: http.NewEmailReviewHandler(service.NewEmailReviewService(
+				dbrepository.NewEmailReviewRepository(db), emailService, transactionService, adminService)),
 			Launch:                 launchHandler,
 			BankCatalog:            http.NewBankCatalogHandler(bankCatalogService),
 			Initialization:         initDevHandler,

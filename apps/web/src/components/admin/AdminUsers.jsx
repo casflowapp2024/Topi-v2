@@ -6,6 +6,7 @@ import { getAdminUsers, isForbidden } from '../../apiCalls/admin';
 import { PanelError, SimpleTable, fmtInt, fmtDay, fmtDate, fmtDateTime } from './AdminUi';
 import { SkeletonRows } from '../ui/Skeleton';
 import ReactivationSheet from './ReactivationSheet';
+import EmailReviewSheet from './EmailReviewSheet';
 
 export const SEGMENTS = [
   { id: '', label: 'Todos' },
@@ -44,6 +45,8 @@ const AdminUsers = ({ reloadKey }) => {
   const [state, setState] = useState({ loading: true, data: null, error: null });
   // "Escribirle" (plan/27 §G): una persona a la vez
   const [writeTo, setWriteTo] = useState(null);
+  // "Leer correos" (000057): un rango de días revisado antes de entrar, con el consentimiento de la persona
+  const [readFor, setReadFor] = useState(null);
 
   useEffect(() => {
     const id = setTimeout(() => { setSearch(query.trim()); setOffset(0); }, 300);
@@ -66,7 +69,7 @@ const AdminUsers = ({ reloadKey }) => {
     <Card className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Usuarios</h2>
-        <p className="text-xs text-ink-2 dark:text-gray-400">Para soporte y fundadores. Sin montos ni transacciones: solo fechas y conteos.</p>
+        <p className="text-xs text-ink-2 dark:text-gray-400">Para soporte y fundadores. Sin montos ni transacciones: solo fechas y conteos (salvo en Leer correos, con su consentimiento).</p>
       </div>
       <div className="flex gap-2 overflow-x-auto -mx-4 px-4 pb-1 [scrollbar-width:none]" role="group" aria-label="Filtrar usuarios">
         {SEGMENTS.map((s) => (
@@ -95,7 +98,12 @@ const AdminUsers = ({ reloadKey }) => {
               { key: 'read', label: 'Último leído', render: (r) => fmtDateTime(r.last_email_read_at) },
               { key: 'auto', label: 'Auto. 30 d', align: 'right', render: (r) => fmtInt(r.auto_tx_30d) },
               { key: 'founder', label: 'Fundador', render: (r) => <FounderBadge row={r} /> },
-              { key: 'write', label: '', render: (r) => <Button size="sm" variant="ghost" onClick={() => setWriteTo(r)}>Escribirle</Button> },
+              { key: 'write', label: '', render: (r) => (
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => setWriteTo(r)}>Escribirle</Button>
+                  {r.connections_ok + r.connections_error > 0 && <Button size="sm" variant="ghost" onClick={() => setReadFor(r)}>Leer correos</Button>}
+                </div>
+              ) },
             ]} />
           </div>
           {/* Móvil: lista */}
@@ -112,7 +120,10 @@ const AdminUsers = ({ reloadKey }) => {
                   Registro {fmtDate(r.signup_at)} · activo {fmtDay(r.last_active_day)} · {fmtInt(r.auto_tx_30d)} automáticas 30 d
                 </span>
                 <span className="text-xs text-gray-700 dark:text-gray-300">Conexiones sanas: {connections(r)}</span>
-                <div><Button size="sm" variant="ghost" onClick={() => setWriteTo(r)}>Escribirle</Button></div>
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => setWriteTo(r)}>Escribirle</Button>
+                  {r.connections_ok + r.connections_error > 0 && <Button size="sm" variant="ghost" onClick={() => setReadFor(r)}>Leer correos</Button>}
+                </div>
               </li>
             ))}
           </ul>
@@ -128,6 +139,7 @@ const AdminUsers = ({ reloadKey }) => {
         </>
       )}
       <ReactivationSheet user={writeTo} onClose={() => setWriteTo(null)} />
+      <EmailReviewSheet user={readFor} onClose={() => setReadFor(null)} />
     </Card>
   );
 };

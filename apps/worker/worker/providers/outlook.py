@@ -72,8 +72,8 @@ class OutlookProvider:
         access_token = authenticate(tokens["refresh_token"], client_id, client_secret, token_uri)
         return cls(access_token)
 
-    def list_messages(self, senders: list[str], since: datetime) -> Iterator[MessageRef]:
-        expression = outlook_filter(senders, since)
+    def list_messages(self, senders: list[str], since: datetime, before: datetime | None = None) -> Iterator[MessageRef]:
+        expression = outlook_filter(senders, since, before)
         logger.info("outlook filter", extra={"filter": expression})
 
         url: str | None = MESSAGES_URL

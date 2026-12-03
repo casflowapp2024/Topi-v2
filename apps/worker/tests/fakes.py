@@ -17,6 +17,18 @@ class FakeDB:
         self.jobs: dict[int, dict] = {}
         self.progress: dict[int, list[dict]] = {}
         self.llm_usage: list[tuple] = []
+        self.review_items: dict[tuple[int, str], list[dict]] = {}
+        self.review_finished: list[tuple[int, dict | None, str | None]] = []
+
+    # email_reviews
+    def clear_review_items(self, review_id, job_key):
+        self.review_items.pop((review_id, job_key), None)
+
+    def add_review_items(self, review_id, job_key, items):
+        self.review_items.setdefault((review_id, job_key), []).extend(items)
+
+    def finish_review_job(self, review_id, counts, error):
+        self.review_finished.append((review_id, counts, error))
 
     # sync state
     def get_last_run(self, email_id, sender):
@@ -95,10 +107,12 @@ class FakeProvider:
         self.messages = {m.id: m for m in messages}
         self.list_error = list_error
         self.list_calls: list[tuple[list[str], datetime]] = []
+        self.before_calls: list[datetime | None] = []
         self.fetched: list[str] = []
 
-    def list_messages(self, senders, since):
+    def list_messages(self, senders, since, before=None):
         self.list_calls.append((senders, since))
+        self.before_calls.append(before)
         if self.list_error:
             raise self.list_error
         for message_id in self.messages:

@@ -68,17 +68,17 @@ func (mr *MockEmailAPIMockRecorder) GetToken(ctx, provider, code interface{}) *g
 }
 
 // ReadEmail mocks base method.
-func (m *MockEmailAPI) ReadEmail(accounts []domain.Account) *domain.ReadEmailResponse {
+func (m *MockEmailAPI) ReadEmail(accounts []domain.Account, window *domain.ReadWindow) *domain.ReadEmailResponse {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReadEmail", accounts)
+	ret := m.ctrl.Call(m, "ReadEmail", accounts, window)
 	ret0, _ := ret[0].(*domain.ReadEmailResponse)
 	return ret0
 }
 
 // ReadEmail indicates an expected call of ReadEmail.
-func (mr *MockEmailAPIMockRecorder) ReadEmail(accounts interface{}) *gomock.Call {
+func (mr *MockEmailAPIMockRecorder) ReadEmail(accounts, window interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadEmail", reflect.TypeOf((*MockEmailAPI)(nil).ReadEmail), accounts)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadEmail", reflect.TypeOf((*MockEmailAPI)(nil).ReadEmail), accounts, window)
 }
 
 // MockEmailRepository is a mock of EmailRepository interface.
@@ -301,6 +301,21 @@ func (m *MockEmailService) ReadEmail(ctx context.Context, userID string, account
 func (mr *MockEmailServiceMockRecorder) ReadEmail(ctx, userID, accountIDs interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadEmail", reflect.TypeOf((*MockEmailService)(nil).ReadEmail), ctx, userID, accountIDs)
+}
+
+// ReadEmailWindow mocks base method.
+func (m *MockEmailService) ReadEmailWindow(ctx context.Context, userID string, accountIDs []uint64, window *domain.ReadWindow) (*domain.ReadEmailResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadEmailWindow", ctx, userID, accountIDs, window)
+	ret0, _ := ret[0].(*domain.ReadEmailResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadEmailWindow indicates an expected call of ReadEmailWindow.
+func (mr *MockEmailServiceMockRecorder) ReadEmailWindow(ctx, userID, accountIDs, window interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadEmailWindow", reflect.TypeOf((*MockEmailService)(nil).ReadEmailWindow), ctx, userID, accountIDs, window)
 }
 
 // RegisterUserEmail mocks base method.

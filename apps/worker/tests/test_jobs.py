@@ -403,3 +403,94 @@ def test_account_without_digits_takes_the_emails_of_its_bank():
     assert "source_account_hint" not in sent["m1"]
     assert sent["m2"]["account_id"] == 31 and sent["m2"]["should_verify"] is True
     assert sent["m2"]["source_account_hint"] == "9999"
+
+
+# ---------------------------------------------------------------------------- revisión manual (000057)
+
+REVIEW_SINCE = datetime(2026, 9, 1, 5, 0, tzinfo=timezone.utc)   # 1-sep 00:00 en Bogotá
+REVIEW_UNTIL = datetime(2026, 9, 16, 5, 0, tzinfo=timezone.utc)  # fin del 15-sep en Bogotá
+
+
+def review_email(message_id, body, at):
+    return EmailMessage(id=message_id, subject=f"Asunto {message_id}", sender="a@banco.co", received_at=at, body=body)
+
+
+def review_job(**overrides):
+    payload = {"review_id": 42, "since": "2026-09-01T05:00:00Z", "until": "2026-09-16T05:00:00Z"}
+    payload.update(overrides)
+    return job(**payload)
+
+
+REVIEW_MESSAGES = [
+    review_email("r1", "TX:1111:50000", datetime(2026, 9, 3, 14, 0, tzinfo=timezone.utc)),
+    review_email("r2", "TX:9999:20000", datetime(2026, 9, 10, 14, 0, tzinfo=timezone.utc)),
+    review_email("r3", "Promoción", datetime(2026, 9, 11, 14, 0, tzinfo=timezone.utc)),
+    review_email("late", "TX:1111:7000", REVIEW_UNTIL),  # justo en el límite: fuera (until es exclusivo)
+]
+
+
+def test_review_reads_the_window_and_creates_nothing():
+    processor, db, api, provider, _ = make(REVIEW_MESSAGES)
+
+    assert processor.handle(review_job()) == "done"
+
+    assert provider.list_calls[0][1] == REVIEW_SINCE              # sin solape ni last_run
+    assert provider.before_calls[0] == REVIEW_UNTIL
+    assert api.create_calls == []                                 # nada se crea
+    assert db.processed == {}                                     # ni se marca como leído
+    assert db.get_last_run(7, SENDER) == LAST_RUN                 # la lectura normal sigue igual
+    items = db.review_items[(42, "7:" + SENDER)]
+    assert [i["source_message_id"] for i in items] == ["r1", "r2"]
+    assert items[0]["account_id"] == 11
+    assert items[0]["date"] == datetime(2026, 9, 3, 14, 0, tzinfo=timezone.utc)
+    assert items[0]["amount"] == 50000.0 and items[0]["expense"] is True
+    assert db.review_finished == [(42, {"listed": 4, "skipped_seen": 0, "extracted": 3, "no_transaction": 1,
+                                        "failed_messages": 0}, None)]
+
+
+def test_review_skips_already_read_messages_unless_reprocess():
+    processor, db, _, _, extractor = make(REVIEW_MESSAGES)
+    db.processed[(7, "r1")] = {"status": "transaction"}
+
+    processor.handle(review_job())
+    assert "r1" not in extractor.calls
+    assert db.review_finished[-1][1]["skipped_seen"] == 1
+
+    processor, db, _, _, extractor = make(REVIEW_MESSAGES)
+    db.processed[(7, "r1")] = {"status": "transaction"}
+    processor.handle(review_job(reprocess=True))
+    assert "r1" in extractor.calls
+    assert [i["source_message_id"] for i in db.review_items[(42, "7:" + SENDER)]] == ["r1", "r2"]
+
+
+def test_review_keeps_items_without_account_instead_of_failing():
+    processor, db, _, _, _ = make(REVIEW_MESSAGES)
+    # 9999 no es de ninguna cuenta y la única candidata es inválida: en la lectura normal sería un fallo del job
+    assert processor.handle(review_job(accounts={"1111": "11"}, account_ids=["x"])) == "done"
+
+    items = {i["source_message_id"]: i for i in db.review_items[(42, "7:" + SENDER)]}
+    assert items["r1"]["account_id"] == 11
+    assert items["r2"]["account_id"] is None      # se muestra como "sin cuenta" y no se puede incorporar
+
+
+def test_review_retry_starts_from_scratch():
+    processor, db, _, _, _ = make(REVIEW_MESSAGES)
+    db.review_items[(42, "7:" + SENDER)] = [{"source_message_id": "viejo"}]
+
+    processor.handle(review_job())
+
+    assert "viejo" not in [i["source_message_id"] for i in db.review_items[(42, "7:" + SENDER)]]
+
+
+def test_review_failed_job_is_counted_in_the_review():
+    processor, db, _, _, _ = make([], list_error=RefreshError("invalid_grant"))
+
+    assert processor.handle(review_job()) == "failed"
+    assert db.review_finished[0][0] == 42 and db.review_finished[0][1] is None
+
+
+def test_review_without_window_fails_permanently():
+    processor, db, _, _, _ = make(REVIEW_MESSAGES)
+
+    assert processor.handle(review_job(since=None)) == "failed"
+    assert db.review_finished[0][1] is None

@@ -23,7 +23,7 @@ from worker.errors import (
 )
 from worker.extractors.base import AccountRef, TransactionExtractor
 from worker.mapping import (
-    candidate_ids, detect_card_payment, detect_currencies, flag_card_payments, flag_currency_mismatch,
+    API_DATE_FORMAT, candidate_ids, detect_card_payment, detect_currencies, flag_card_payments, flag_currency_mismatch,
     is_account_digits, map_account_ids, to_api_date,
 )
 from worker.providers.base import MailProvider
@@ -34,6 +34,32 @@ logger = log.get(__name__)
 REQUIRED_FIELDS = ("user_id", "user_mail", "email_id", "user_provider", "sender_email", "accounts")
 
 ProviderFactory = Callable[[str, dict, Settings], MailProvider]
+
+
+@dataclass(frozen=True)
+class Review:
+    """Lectura manual de un rango desde el panel admin (migración 000057): lee [since, until) sin crear
+    transacciones ni tocar processed_emails ni email_sync_state; deja los candidatos en email_review_items."""
+    id: int
+    job_key: str
+    since: datetime
+    until: datetime
+    reprocess: bool
+
+
+def parse_review(payload: dict[str, Any]) -> Review | None:
+    review_id = int(payload.get("review_id") or 0)
+    if not review_id:
+        return None
+    try:
+        since = datetime.fromisoformat(str(payload["since"]).replace("Z", "+00:00"))
+        until = datetime.fromisoformat(str(payload["until"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError) as exc:
+        raise PermanentJobError(f"revisión {review_id} sin rango válido") from exc
+    if since.tzinfo is None or until.tzinfo is None or since >= until:
+        raise PermanentJobError(f"revisión {review_id} con rango inválido")
+    return Review(review_id, f"{payload['email_id']}:{payload['sender_email']}", since, until,
+                  bool(payload.get("reprocess")))
 
 
 def default_provider_factory(provider: str, tokens: dict, settings: Settings) -> MailProvider:
@@ -115,9 +141,13 @@ class JobProcessor:
         try:
             result = self.process(payload, job_id=job.id)
         except Exception as exc:  # noqa: BLE001 - todo se clasifica
-            return self._on_error(job, payload, classify(exc), context)
+            status = self._on_error(job, payload, classify(exc), context)
+            if status == "failed":
+                self._finish_review(payload, None, str(exc))
+            return status
 
         self.db.complete_job(job.id)
+        self._finish_review(payload, result, None)
         logger.info("job done", extra={**context, "listed": result.listed, "skipped_seen": result.skipped_seen,
                                        "extracted": result.extracted, "created_count": len(result.created),
                                        "skipped_api": len(result.skipped_api),
@@ -148,6 +178,20 @@ class JobProcessor:
         self.db.fail_job(job.id, str(error))
         logger.error("job failed", extra={**context, "error": str(error), "kind": type(error).__name__})
         return "failed"
+
+    def _finish_review(self, payload: dict, result: JobResult | None, error: str | None) -> None:
+        """Suma el job a su revisión (la revisión queda lista cuando terminan todos sus jobs)."""
+        review_id = int(payload.get("review_id") or 0)
+        if not review_id:
+            return
+        counts = None
+        if result is not None:
+            counts = {"listed": result.listed, "skipped_seen": result.skipped_seen, "extracted": result.extracted,
+                      "no_transaction": result.no_transaction, "failed_messages": result.failed_messages}
+        try:
+            self.db.finish_review_job(review_id, counts, error[:1000] if error else None)
+        except Exception as exc:  # noqa: BLE001 - el job ya quedó cerrado
+            logger.error("no se pudo cerrar el job en su revisión", extra={"review_id": review_id, "error": str(exc)})
 
     # ------------------------------------------------------------------ flujo
 
@@ -202,27 +246,38 @@ class JobProcessor:
         if not senders:
             raise PermanentJobError(f"remitente vacío o inválido: {sender_email!r}")
 
-        # 2. desde dónde leer
-        previous_run = self.db.get_last_run(email_id, sender_email)
-        first_read = previous_run is None
-        last_run = previous_run or first_read_since(self.now(), self.settings.timezone)
-        since = last_run - timedelta(minutes=self.settings.sync_overlap_minutes)
+        # 2. desde dónde leer: el rango de la revisión, o desde la última corrida
+        review = parse_review(payload)
+        until: datetime | None = None
+        first_read = False
+        if review:
+            since, until = review.since, review.until
+            # un reintento empieza de cero: sin ítems repetidos
+            self.db.clear_review_items(review.id, review.job_key)
+        else:
+            previous_run = self.db.get_last_run(email_id, sender_email)
+            first_read = previous_run is None
+            last_run = previous_run or first_read_since(self.now(), self.settings.timezone)
+            since = last_run - timedelta(minutes=self.settings.sync_overlap_minutes)
         listing_started = self.now()
+        # solo lo que crea o marca algo para el usuario; la revisión escribe sus ítems también en dry run
+        writes = not self.settings.dry_run and review is None
 
         # 3. tokens y listado paginado
         tokens = self.api.get_email_tokens(user_id, email_id)
         provider = self.provider_factory(provider_name, tokens, self.settings)
-        refs = list(provider.list_messages(senders, since))
+        refs = list(provider.list_messages(senders, since, until))
 
         result = JobResult(listed=len(refs))
         self._progress(job_id, result)
 
         # onboarding: el correo ya se pudo leer (como en la Lambda, aunque falle algo después)
-        if payload.get("onboarding") and not self.settings.dry_run:
+        if payload.get("onboarding") and writes:
             self.api.confirm_email_read(user_id)
 
-        # 4. omitir lo ya extraído sin llamar a Gemini
-        done = self.db.done_message_ids(email_id, [r.id for r in refs])
+        # 4. omitir lo ya extraído sin llamar a Gemini (la revisión puede pedir releerlo)
+        reread = review is not None and review.reprocess
+        done = set() if reread else self.db.done_message_ids(email_id, [r.id for r in refs])
         pending_refs = [r for r in refs if r.id not in done]
         result.skipped_seen = len(refs) - len(pending_refs)
 
@@ -233,10 +288,10 @@ class JobProcessor:
 
         for ref in pending_refs:
             email = provider.get_message(ref)
-            if email.received_at < since:
+            if email.received_at < since or (until is not None and email.received_at >= until):
                 continue
 
-            if not self.settings.dry_run:
+            if writes:
                 self.db.register_message(
                     user_id=user_id, email_id=email_id, provider=provider_name, message_id=email.id,
                     sender=email.sender, received_at=email.received_at, extractor=self.extractor.name,
@@ -251,7 +306,7 @@ class JobProcessor:
                     raise error
                 failures.append(email.id)
                 result.failed_messages += 1
-                if not self.settings.dry_run:
+                if writes:
                     self.db.update_message(email_id, email.id, "error", error=str(error)[:1000])
                 logger.warning("extraction failed", extra={"email_id": email_id, "message_id": email.id,
                                                            "error": str(error)})
@@ -262,7 +317,7 @@ class JobProcessor:
             result.extracted += 1
             if not found:
                 result.no_transaction += 1
-                if not self.settings.dry_run:
+                if writes:
                     self.db.update_message(email_id, email.id, "no_transaction")
                 continue
 
@@ -291,19 +346,19 @@ class JobProcessor:
             # 5. se crean por tandas mientras se lee, no al final (idempotente por source_message_id)
             if len(messages_with_tx) >= FLUSH_EVERY:
                 self._flush(user_id, email_id, transactions, messages_with_tx, accounts, candidates, all_ids,
-                            currencies, classes, failures, result)
+                            currencies, classes, failures, result, review)
                 transactions, messages_with_tx = [], {}
             self._progress(job_id, result)
 
         self._flush(user_id, email_id, transactions, messages_with_tx, accounts, candidates, all_ids, currencies,
-                    classes, failures, result)
+                    classes, failures, result, review)
         self._progress(job_id, result)
 
         # 6. mover last_run solo si todo salió bien
         if failures:
             raise TransientError(f"{len(failures)} mensaje(s) no se pudieron procesar; se reintenta el job")
 
-        if not self.settings.dry_run:
+        if writes:
             self.db.set_last_run(email_id, sender_email, listing_started,
                                  first_found=len(refs) if first_read else None)
             result.last_run_updated = True
@@ -313,8 +368,9 @@ class JobProcessor:
     def _flush(self, user_id: str, email_id: int, transactions: list[dict[str, Any]],
                messages_with_tx: dict[str, list[dict]], accounts: dict[str, str], candidates: list[str],
                all_ids: list[str], currencies: dict[str, str], classes: dict[str, str], failures: list[str],
-               result: JobResult) -> None:
-        """Cuentas, moneda, pagos de tarjeta y creación en la API de una tanda; marca sus mensajes."""
+               result: JobResult, review: Review | None = None) -> None:
+        """Cuentas, moneda, pagos de tarjeta y creación en la API de una tanda; marca sus mensajes.
+        En una revisión no crea nada: guarda los candidatos (también los que no tienen cuenta)."""
         if transactions:
             map_account_ids(transactions, accounts, candidates, all_ids)
             flagged = flag_currency_mismatch(transactions, currencies)
@@ -325,11 +381,11 @@ class JobProcessor:
                 logger.info("pago de tarjeta: entrada en la tarjeta", extra={"email_id": email_id, "payments": payments})
             to_send = []
             for t in transactions:
-                if "error" in t:
+                if "error" in t and review is None:
                     failures.append(t["source_message_id"])
                     continue
                 item = {
-                    "account_id": t["account_id"],
+                    "account_id": None if "error" in t else t["account_id"],
                     "description": t["description"],
                     "expense": t["expense"],
                     "amount": t["amount"],
@@ -345,7 +401,11 @@ class JobProcessor:
                     item["source_account_hint"] = hint
                 to_send.append(item)
 
-            if self.settings.dry_run:
+            if review is not None:
+                if to_send:
+                    self.db.add_review_items(review.id, review.job_key, [review_item(t) for t in to_send])
+                result.would_create.extend(to_send)
+            elif self.settings.dry_run:
                 result.would_create.extend(to_send)
                 for t in to_send:
                     logger.info("dry run: crearía transacción", extra={"email_id": email_id, **t})
@@ -360,3 +420,19 @@ class JobProcessor:
                     if message_id in failures:
                         continue
                     self.db.update_message(email_id, message_id, "transaction", ids_by_message.get(message_id, []))
+
+
+def review_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Un candidato de la revisión: lo mismo que iría a la API, con la fecha como datetime."""
+    account_id = item.get("account_id")
+    return {
+        "account_id": int(account_id) if account_id not in (None, "") else None,
+        "description": str(item.get("description") or "")[:500],
+        "expense": bool(item["expense"]),
+        "amount": item["amount"],
+        "date": datetime.strptime(item["date"], API_DATE_FORMAT),
+        "should_verify": bool(item.get("should_verify")),
+        "card_payment": bool(item.get("card_payment")),
+        "source_message_id": item["source_message_id"],
+        "source_account_hint": item.get("source_account_hint"),
+    }

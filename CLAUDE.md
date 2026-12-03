@@ -160,6 +160,13 @@ plan/         plan de migración
   la API los guarda con `transactions.needs_counterpart`: ya cuentan como transferencia. `link_pending_card_payments`
   liga solo el caso sin duda; si no, la app pregunta de qué cuenta salió. No uses `should_verify` para esto: abrir la
   transacción lo borra.
+- Leer correos por rango con revisión (panel → Usuarios → "Leer correos", migración 000057): solo con el
+  consentimiento de la persona (nota obligatoria en `email_reviews.consent_note`, Política §4). Los días se eligen en
+  la zona del usuario (`user_timezone`) y viajan en el job como `since`/`until` UTC con `review_id` (dedupe propio
+  `<email_id>:<sender>:review:<id>`, sin onboarding). Con `review_id` el worker lee `[since, until)` y no crea
+  transacciones ni toca `processed_emails` ni `email_sync_state`: deja candidatos en `email_review_items`
+  (`reprocess` relee lo ya leído). Incorporar crea por `AdminCreateTransactions` (mismo camino del worker); una
+  decisión por revisión, los candidatos se borran al decidir y a los 7 días (cleanup del worker).
 
 ## Reglas
 

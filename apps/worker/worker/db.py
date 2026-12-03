@@ -139,6 +139,59 @@ class Database:
                 inserted += cur.rowcount
         return inserted
 
+    # ------------------------------------------------------------------ email_reviews (000057)
+
+    def clear_review_items(self, review_id: int, job_key: str) -> None:
+        """Un reintento del job vuelve a escribir sus candidatos desde cero."""
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM email_review_items WHERE review_id = %s AND job_key = %s", (review_id, job_key))
+
+    def add_review_items(self, review_id: int, job_key: str, items: list[dict[str, Any]]) -> None:
+        """Candidatos de una lectura manual: lo que se crearía, sin crearlo."""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO email_review_items (review_id, job_key, account_id, description, expense, amount, date,
+                      should_verify, card_payment, source_message_id, source_account_hint)
+                    VALUES (%(review_id)s, %(job_key)s, %(account_id)s, %(description)s, %(expense)s, %(amount)s,
+                      %(date)s, %(should_verify)s, %(card_payment)s, %(source_message_id)s, %(source_account_hint)s)
+                    """,
+                    [{**item, "review_id": review_id, "job_key": job_key} for item in items],
+                )
+
+    def finish_review_job(self, review_id: int, counts: dict[str, int] | None, error: str | None) -> None:
+        """Suma un job terminado (counts) o fallido (counts=None) a su revisión. Cuando terminan todos, la revisión
+        queda lista (o fallida si ninguno salió). jobs_total lo pone la API después de encolar: mientras sea 0,
+        la revisión sigue leyendo (la API cierra la cuenta si los jobs terminan antes)."""
+        ok = counts is not None
+        counts = counts or {}
+        with self.pool.connection() as conn:
+            conn.execute(
+                """
+                UPDATE email_reviews SET
+                  jobs_done = jobs_done + %(done)s,
+                  jobs_failed = jobs_failed + %(failed)s,
+                  listed = listed + %(listed)s,
+                  skipped_seen = skipped_seen + %(skipped_seen)s,
+                  extracted = extracted + %(extracted)s,
+                  no_transaction = no_transaction + %(no_transaction)s,
+                  failed_messages = failed_messages + %(failed_messages)s,
+                  last_error = coalesce(%(error)s, last_error),
+                  status = CASE
+                    WHEN status = 'reading' AND jobs_total > 0
+                         AND jobs_done + jobs_failed + 1 >= jobs_total
+                      THEN CASE WHEN jobs_done + %(done)s > 0 THEN 'ready' ELSE 'failed' END
+                    ELSE status END,
+                  updated_at = now()
+                WHERE id = %(id)s
+                """,
+                {"id": review_id, "done": int(ok), "failed": int(not ok), "error": error,
+                 "listed": counts.get("listed", 0), "skipped_seen": counts.get("skipped_seen", 0),
+                 "extracted": counts.get("extracted", 0), "no_transaction": counts.get("no_transaction", 0),
+                 "failed_messages": counts.get("failed_messages", 0)},
+            )
+
     # ------------------------------------------------------------------ email_sync_state
 
     def get_last_run(self, email_id: int, sender_email: str) -> datetime | None:
@@ -351,4 +404,18 @@ class Database:
                 "DELETE FROM llm_usage WHERE created_at < now() - make_interval(months => %s)",
                 (events_months,),
             ).rowcount
-        return {"email_jobs": jobs, "processed_emails": processed, "product_events": events, "llm_usage": usage}
+            # revisiones de lectura manual (000057): nadie las atendió en 7 días → vencidas y sin sus candidatos
+            conn.execute(
+                """
+                UPDATE email_reviews SET status = 'expired', updated_at = now()
+                WHERE status IN ('reading', 'ready', 'failed') AND created_at < now() - interval '7 days'
+                """
+            )
+            review_items = conn.execute(
+                """
+                DELETE FROM email_review_items i USING email_reviews r
+                WHERE i.review_id = r.id AND r.status NOT IN ('reading', 'ready', 'applying')
+                """
+            ).rowcount
+        return {"email_jobs": jobs, "processed_emails": processed, "product_events": events, "llm_usage": usage,
+                "email_review_items": review_items}

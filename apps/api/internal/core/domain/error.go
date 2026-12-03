@@ -67,6 +67,16 @@ var (
 	ErrEmailAccessDenied = errors.New("email access denied or user denied access")
 	// ErrEmailInvalidRequest is an error for when the gmail request is invalid
 	ErrEmailInvalidRequest = errors.New("invalid email request, check your configuration")
+	// ErrEmailReviewRange: the days of a manual read are not a valid range (from ≤ to ≤ today, at most 92 days)
+	ErrEmailReviewRange = errors.New("invalid review range")
+	// ErrEmailReviewConsent: a manual read needs the note of how the person asked for it
+	ErrEmailReviewConsent = errors.New("the person's consent is required")
+	// ErrEmailReviewClosed: the review is not waiting for a decision (still reading, applied, discarded or expired)
+	ErrEmailReviewClosed = errors.New("review is not open")
+	// ErrEmailReviewItem: an item to apply is not a candidate of the review, is repeated or has no account
+	ErrEmailReviewItem = errors.New("invalid review item")
+	// ErrEmailReviewNothingRead: no account of the request is read from email
+	ErrEmailReviewNothingRead = errors.New("no account to read")
 )
 
 // Analysis Errors

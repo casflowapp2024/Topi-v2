@@ -68,7 +68,7 @@ func (ue *UserEmail) GetToken(ctx context.Context, provider string, code string)
 	}
 }
 
-func (ue *UserEmail) ReadEmail(accounts []domain.Account) *domain.ReadEmailResponse {
+func (ue *UserEmail) ReadEmail(accounts []domain.Account, window *domain.ReadWindow) *domain.ReadEmailResponse {
 	resolver := domain.NewReadEmailResolver(accounts)
 
 	// Build grouped requests using domain logic
@@ -76,6 +76,7 @@ func (ue *UserEmail) ReadEmail(accounts []domain.Account) *domain.ReadEmailRespo
 
 	// Enqueue one job per group (email_jobs)
 	for _, request := range requests {
+		window.Apply(&request)
 		if shouldRequest := ue.queue.ShouldReadEmail(request); shouldRequest {
 			resolver.WG.Add(1)
 			go ue.queue.ReadEmail(request, resolver)

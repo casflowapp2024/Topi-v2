@@ -53,8 +53,8 @@ class GmailProvider:
         credentials = build_credentials(tokens, client_id, client_secret, token_uri)
         return cls(build("gmail", "v1", credentials=credentials, cache_discovery=False))
 
-    def list_messages(self, senders: list[str], since: datetime) -> Iterator[MessageRef]:
-        query = gmail_query(senders, since)
+    def list_messages(self, senders: list[str], since: datetime, before: datetime | None = None) -> Iterator[MessageRef]:
+        query = gmail_query(senders, since, before)
         logger.info("gmail query", extra={"query": query})
 
         page_token = None

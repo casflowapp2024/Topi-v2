@@ -49,7 +49,7 @@ func TestEmailService_Reconnect(t *testing.T) {
 		accounts.EXPECT().GetAccounts(gomock.Any(), "u1", uint64(0), uint64(100), enums.All).Return(linked, nil).Times(2)
 		accountRepo.EXPECT().AdminGetAccountsList(gomock.Any(), domain.AccountFilters{IDs: []uint64{1}, Limit: 100}).
 			Return([]domain.Account{linked[0]}, nil)
-		api.EXPECT().ReadEmail([]domain.Account{linked[0]}).Return(&domain.ReadEmailResponse{})
+		api.EXPECT().ReadEmail([]domain.Account{linked[0]}, gomock.Nil()).Return(&domain.ReadEmailResponse{})
 
 		require.NoError(t, svc.RegisterUserEmail(ctx, &domain.Email{UserID: "u1", Code: "code", Provider: "gmail", Email: "x@gmail.com", Active: true}))
 

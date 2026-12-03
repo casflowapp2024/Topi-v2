@@ -91,6 +91,7 @@ func main() {
 		ReadingHandler:        injector.Handlers.Reading,
 		FeedbackHandler:       injector.Handlers.Feedback,
 		ReactivationHandler:   injector.Handlers.Reactivation,
+		EmailReviewHandler:    injector.Handlers.EmailReview,
 		LaunchHandler:         injector.Handlers.Launch,
 		BankCatalogHandler:    injector.Handlers.BankCatalog,
 		InitDevHandler:        injector.Handlers.Initialization,

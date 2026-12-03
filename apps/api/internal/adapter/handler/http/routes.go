@@ -32,6 +32,7 @@ type Routes struct {
 	ReadingHandler        *ReadingHandler
 	FeedbackHandler       *FeedbackHandler
 	ReactivationHandler   *ReactivationHandler
+	EmailReviewHandler    *EmailReviewHandler
 	LaunchHandler         *LaunchHandler
 	BankCatalogHandler    *BankCatalogHandler
 	// Activity records the daily activity of the authenticated users (optional)
@@ -352,6 +353,14 @@ func (r *Routes) FeedbackRoutes() {
 			admin.GET("/users/:id/reactivation", r.ReactivationHandler.View)
 			admin.POST("/users/:id/reactivation/preview", r.ReactivationHandler.Preview)
 			admin.POST("/users/:id/reactivation", r.ReactivationHandler.Send)
+		}
+		// manual read of a range of days, reviewed before it becomes transactions (migration 000057)
+		if r.EmailReviewHandler != nil {
+			admin.GET("/users/:id/email-reviews", r.EmailReviewHandler.Overview)
+			admin.POST("/users/:id/email-reviews", r.EmailReviewHandler.Create)
+			admin.GET("/users/:id/email-reviews/:review", r.EmailReviewHandler.Detail)
+			admin.POST("/users/:id/email-reviews/:review/apply", r.EmailReviewHandler.Apply)
+			admin.POST("/users/:id/email-reviews/:review/discard", r.EmailReviewHandler.Discard)
 		}
 		// staged rollout: criteria per stage and when each one started (plan/27 §I)
 		if r.LaunchHandler != nil {

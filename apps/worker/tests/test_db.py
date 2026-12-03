@@ -155,3 +155,52 @@ def test_record_llm_usage_only_counts_and_skips_unknown_users(db):
         with db.pool.connection() as conn:
             conn.execute("DELETE FROM llm_usage WHERE user_id = %s", (user_id,))
             conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
+
+def test_review_items_and_finish(db):
+    """000057: los candidatos de una revisión, el cierre por jobs y la limpieza de los vencidos."""
+    user_id = f"review-{uuid.uuid4()}"
+    since = datetime(2026, 11, 1, 5, tzinfo=timezone.utc)
+    until = datetime(2026, 11, 16, 5, tzinfo=timezone.utc)
+    with db.pool.connection() as conn:
+        conn.execute("INSERT INTO users (id, email, role) VALUES (%s, %s, 'user')", (user_id, f"{user_id}@example.com"))
+        review_id = conn.execute(
+            """INSERT INTO email_reviews (user_id, admin_id, from_day, to_day, since, until, consent_note)
+               VALUES (%s, 'a1', '2026-11-01', '2026-11-15', %s, %s, 'soporte') RETURNING id""",
+            (user_id, since, until)).fetchone()["id"]
+    try:
+        item = {"account_id": None, "description": "Compra", "expense": True, "amount": 50000.5,
+                "date": datetime(2026, 11, 3, 14, tzinfo=timezone.utc), "should_verify": False, "card_payment": False,
+                "source_message_id": "m1", "source_account_hint": "1234"}
+        db.add_review_items(review_id, "7:a@banco.test", [item, {**item, "source_message_id": "m2"}])
+        db.clear_review_items(review_id, "7:a@banco.test")
+        db.add_review_items(review_id, "7:a@banco.test", [item])
+
+        # un job termina antes de que la API sepa cuántos encoló: la revisión sigue leyendo
+        db.finish_review_job(review_id, {"listed": 4, "extracted": 3, "skipped_seen": 1}, None)
+        with db.pool.connection() as conn:
+            conn.execute("UPDATE email_reviews SET jobs_total = 2 WHERE id = %s", (review_id,))
+            row = conn.execute("SELECT status FROM email_reviews WHERE id = %s", (review_id,)).fetchone()
+        assert row["status"] == "reading"
+
+        db.finish_review_job(review_id, None, "invalid_grant")
+        with db.pool.connection() as conn:
+            row = conn.execute("""SELECT status, jobs_done, jobs_failed, listed, extracted, skipped_seen, last_error,
+                                  (SELECT count(*) FROM email_review_items WHERE review_id = r.id) AS items
+                                  FROM email_reviews r WHERE id = %s""", (review_id,)).fetchone()
+        assert row["status"] == "ready"
+        assert (row["jobs_done"], row["jobs_failed"], row["listed"], row["extracted"], row["skipped_seen"]) == (1, 1, 4, 3, 1)
+        assert row["last_error"] == "invalid_grant"
+        assert row["items"] == 1
+
+        # 8 días sin decisión: vencida y sin candidatos
+        with db.pool.connection() as conn:
+            conn.execute("UPDATE email_reviews SET created_at = now() - interval '8 days' WHERE id = %s", (review_id,))
+        deleted = db.cleanup(job_days=30, processed_days=400)
+        assert deleted["email_review_items"] >= 1
+        with db.pool.connection() as conn:
+            row = conn.execute("SELECT status FROM email_reviews WHERE id = %s", (review_id,)).fetchone()
+        assert row["status"] == "expired"
+    finally:
+        with db.pool.connection() as conn:
+            conn.execute("DELETE FROM users WHERE id = %s", (user_id,))

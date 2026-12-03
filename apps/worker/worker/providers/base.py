@@ -26,8 +26,8 @@ class MessageRef:
 class MailProvider(Protocol):
     name: str
 
-    def list_messages(self, senders: list[str], since: datetime) -> Iterator[MessageRef]:
-        """Todos los mensajes de esos remitentes desde `since`, paginando."""
+    def list_messages(self, senders: list[str], since: datetime, before: datetime | None = None) -> Iterator[MessageRef]:
+        """Todos los mensajes de esos remitentes desde `since` (y antes de `before`, si viene), paginando."""
 
     def get_message(self, ref: MessageRef) -> EmailMessage:
         """Descarga y limpia el cuerpo del mensaje."""

@@ -732,7 +732,7 @@ func TestEmailService_ReadEmail(t *testing.T) {
 				mockAccountRepo.EXPECT().AdminGetAccountsList(gomock.Any(), filters).Return(accountsDetails, nil)
 
 				// 3. ReadEmail
-				mockEmailAPI.EXPECT().ReadEmail(accountsDetails)
+				mockEmailAPI.EXPECT().ReadEmail(accountsDetails, gomock.Nil())
 			},
 			expectedError: nil,
 			shouldErr:     false,

@@ -235,6 +235,12 @@ func (e *EmailService) SaveEmailError(ctx context.Context, emailID uint64, error
 }
 
 func (e *EmailService) ReadEmail(ctx context.Context, userID string, accountIDs []uint64) (*domain.ReadEmailResponse, error) {
+	return e.ReadEmailWindow(ctx, userID, accountIDs, nil)
+}
+
+// ReadEmailWindow enqueues the read of the accounts; with a window, only that range and for review (000057)
+func (e *EmailService) ReadEmailWindow(ctx context.Context, userID string, accountIDs []uint64,
+	window *domain.ReadWindow) (*domain.ReadEmailResponse, error) {
 	// Get all user accounts to validate ownership
 	userAccounts, err := e.accountService.GetAccounts(ctx, userID, 0, 100, enums.All)
 	if err != nil {
@@ -261,7 +267,7 @@ func (e *EmailService) ReadEmail(ctx context.Context, userID string, accountIDs 
 	}
 
 	// Enqueue email reading jobs (email_jobs)
-	response := e.email.ReadEmail(accountsDetails)
+	response := e.email.ReadEmail(accountsDetails, window)
 
 	return response, nil
 }
